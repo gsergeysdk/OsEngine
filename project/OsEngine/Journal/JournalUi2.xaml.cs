@@ -166,6 +166,9 @@ namespace OsEngine.Journal
 
             LoadSettings();
 
+            CheckBoxShowProfitHistograms.Content = OsLocalization.Journal.ShowProfitHistograms;
+            CheckBoxShowProfitHistograms.Click += CheckBoxShowProfitHistograms_Click;
+
             ComboBoxChartType.SelectionChanged += ComboBoxChartType_SelectionChanged;
             TabControlPrime.SelectionChanged += TabControlPrime_SelectionChanged;
             TabControlVolume.SelectionChanged += TabControlVolume_SelectionChanged;
@@ -211,6 +214,7 @@ namespace OsEngine.Journal
 
                 ButtonAutoReload.Click -= ButtonAutoReload_Click;
                 CheckBoxShowDontOpenPoses.Click -= CheckBoxShowDontOpenPoses_Click;
+                CheckBoxShowProfitHistograms.Click -= CheckBoxShowProfitHistograms_Click;
                 if (ButtonPostsJournal2.Visibility == Visibility.Visible)
                 {
                     ButtonPostsJournal2.Click -= ButtonPostsJournal2_Click;
@@ -1077,6 +1081,38 @@ namespace OsEngine.Journal
         #region Equity chart
 
         private Chart _chartEquity;
+        private float _equityChartHeight;
+
+        private void CheckBoxShowProfitHistograms_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                UpdateProfitHistogramsVisibility();
+                SaveSettings();
+            }
+            catch (Exception error)
+            {
+                SendNewLogMessage(error.ToString(), LogMessageType.Error);
+            }
+        }
+
+        private void UpdateProfitHistogramsVisibility()
+        {
+            if (_chartEquity == null)
+            {
+                return;
+            }
+
+            bool showHistograms = CheckBoxShowProfitHistograms.IsChecked == true;
+
+            for (int i = 1; i < _chartEquity.ChartAreas.Count; i++)
+            {
+                _chartEquity.ChartAreas[i].Visible = showHistograms;
+            }
+
+            _chartEquity.ChartAreas[0].Position.Height = showHistograms ? _equityChartHeight : 100f;
+            _chartEquity.Invalidate();
+        }
 
         // Single lookup for area bindings: a missing area must never be referenced by a new series
         private bool ChartAreaExists(string name)
@@ -1158,7 +1194,8 @@ namespace OsEngine.Journal
                 _chartEquity.BackColor = Themes.ThemeManager.GetColorWinForms("JournalChartBackColor");
 
                 ChartArea areaLineProfit = new ChartArea("ChartAreaProfit");
-                areaLineProfit.Position.Height = areaLayout[0].Item1;
+                _equityChartHeight = areaLayout[0].Item1;
+                areaLineProfit.Position.Height = _equityChartHeight;
                 areaLineProfit.Position.Width = 100;
                 areaLineProfit.Position.Y = areaLayout[0].Item2;
                 areaLineProfit.CursorX.IsUserSelectionEnabled = true; //allow the user to change the view scope/ разрешаем пользователю изменять рамки представления
@@ -1231,6 +1268,8 @@ namespace OsEngine.Journal
                         axe.LabelStyle.Font = Themes.ThemeManager.GetChartAxisFont();
                     }
                 }
+
+                UpdateProfitHistogramsVisibility();
 
                 _chartEquity.MouseMove += _chartEquity_MouseMove;
                 _chartEquity.MouseWheel += _chartEquity_MouseWheel;
@@ -5700,6 +5739,11 @@ namespace OsEngine.Journal
                         ComboBoxBenchmark.SelectedItem = benchmark;
                     }
 
+                    if (reader.EndOfStream == false)
+                    {
+                        CheckBoxShowProfitHistograms.IsChecked = Convert.ToBoolean(reader.ReadLine());
+                    }
+
                     reader.Close();
                 }
             }
@@ -5730,6 +5774,7 @@ namespace OsEngine.Journal
                     writer.WriteLine(_visibleLongLine.ToString());
                     writer.WriteLine(_visibleShortLine.ToString());
                     writer.WriteLine(ComboBoxBenchmark.SelectedItem.ToString());
+                    writer.WriteLine(CheckBoxShowProfitHistograms.IsChecked == true);
 
                     writer.Close();
                 }

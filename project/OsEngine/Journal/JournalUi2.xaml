@@ -12,22 +12,30 @@
             <TabControl Margin="0,1,1,0" BorderThickness="0" Name="TabControlPrime" TabStripPlacement="Bottom">
                 <TabItem Name="TabItem1" Header="Equity" Width="140" Margin="41,0,-140,0">
                     <Grid>
-                        <WindowsFormsHost Name="HostEquity" Foreground="Black" Margin="0,0,0,47" />
-                        <Rectangle Fill="{DynamicResource JournalEquityTotalBrush}"  HorizontalAlignment="Left" Height="25" Margin="126,0,0,10" Stroke="Black" VerticalAlignment="Bottom" Width="38" Name="RectangleEquity"/>
-                        <Label Name="Label1" Content="Total profit" HorizontalAlignment="Left" Margin="15,0,0,10" VerticalAlignment="Bottom"/>
-                        <Rectangle Fill="{DynamicResource JournalSwatchLongBrush}"  HorizontalAlignment="Left" Height="25" Margin="240,0,0,10" Stroke="Black" VerticalAlignment="Bottom" Width="38" Name="RectangleLong"/>
-                        <Label Name="Label2" Content="Long" HorizontalAlignment="Left" Margin="189,0,0,10" VerticalAlignment="Bottom"/>
-                        <Rectangle Fill="{DynamicResource JournalSwatchShortBrush}"  HorizontalAlignment="Left" Height="25" Margin="355,0,0,10" Stroke="Black" VerticalAlignment="Bottom" Width="38" Name="RectangleShort"/>
-                        <Label Name="Label3" Content="Short" HorizontalAlignment="Left" Margin="303,0,0,10" VerticalAlignment="Bottom"/>
-                        <Label Name="LabelEqutyCharteType" Content="Chart Type" HorizontalAlignment="Left" Margin="421,0,0,10" VerticalAlignment="Bottom"/>
-                        <ComboBox Name="ComboBoxChartType" HorizontalAlignment="Left" Margin="506,0,0,10" VerticalAlignment="Bottom" Width="140"/>
-                        <Label Name="LabelBenchmark" Content="Benchmark" HorizontalAlignment="Left" Margin="665,0,0,10" VerticalAlignment="Bottom"/>
-                        <ComboBox Name="ComboBoxBenchmark" HorizontalAlignment="Left" Margin="752,0,0,10" VerticalAlignment="Bottom" Width="140"/>
-                        <Button Name="ButtonRefreshBenchmark" HorizontalAlignment="Left" Margin="902,0,0,10" VerticalAlignment="Bottom" Width="25" Height="23" Click="ButtonRefreshBenchmark_Click" >
-                            <Grid>
-                                <Image Name="RestartBenchmark"  Source="/Images/RestartBenchmark.png"  Width="19" Height="19"/>
-                            </Grid>
-                        </Button>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="*" />
+                            <RowDefinition Height="47" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <WindowsFormsHost Name="HostEquity" Grid.Row="0" Foreground="Black" />
+                        <Grid Grid.Row="1">
+                            <Rectangle Fill="{DynamicResource JournalEquityTotalBrush}"  HorizontalAlignment="Left" Height="25" Margin="126,0,0,10" Stroke="Black" VerticalAlignment="Bottom" Width="38" Name="RectangleEquity"/>
+                            <Label Name="Label1" Content="Total profit" HorizontalAlignment="Left" Margin="15,0,0,10" VerticalAlignment="Bottom"/>
+                            <Rectangle Fill="{DynamicResource JournalSwatchLongBrush}"  HorizontalAlignment="Left" Height="25" Margin="240,0,0,10" Stroke="Black" VerticalAlignment="Bottom" Width="38" Name="RectangleLong"/>
+                            <Label Name="Label2" Content="Long" HorizontalAlignment="Left" Margin="189,0,0,10" VerticalAlignment="Bottom"/>
+                            <Rectangle Fill="{DynamicResource JournalSwatchShortBrush}"  HorizontalAlignment="Left" Height="25" Margin="355,0,0,10" Stroke="Black" VerticalAlignment="Bottom" Width="38" Name="RectangleShort"/>
+                            <Label Name="Label3" Content="Short" HorizontalAlignment="Left" Margin="303,0,0,10" VerticalAlignment="Bottom"/>
+                            <Label Name="LabelEqutyCharteType" Content="Chart Type" HorizontalAlignment="Left" Margin="421,0,0,10" VerticalAlignment="Bottom"/>
+                            <ComboBox Name="ComboBoxChartType" HorizontalAlignment="Left" Margin="506,0,0,10" VerticalAlignment="Bottom" Width="140"/>
+                            <Label Name="LabelBenchmark" Content="Benchmark" HorizontalAlignment="Left" Margin="665,0,0,10" VerticalAlignment="Bottom"/>
+                            <ComboBox Name="ComboBoxBenchmark" HorizontalAlignment="Left" Margin="752,0,0,10" VerticalAlignment="Bottom" Width="140"/>
+                            <Button Name="ButtonRefreshBenchmark" HorizontalAlignment="Left" Margin="902,0,0,10" VerticalAlignment="Bottom" Width="25" Height="23" Click="ButtonRefreshBenchmark_Click" >
+                                <Grid>
+                                    <Image Name="RestartBenchmark"  Source="/Images/RestartBenchmark.png"  Width="19" Height="19"/>
+                                </Grid>
+                            </Button>
+                        </Grid>
+                        <CheckBox Name="CheckBoxShowProfitHistograms" Grid.Row="2" Content="Show profit by trade, month and year" IsChecked="True" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="15,0,10,7" />
                     </Grid>
                 </TabItem>
                 <TabItem Name="TabItem2" Header="Statistics" Width="140" Margin="41,0,-140,0">

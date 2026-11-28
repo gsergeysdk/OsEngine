@@ -103,6 +103,10 @@ namespace OsEngine.Language
             "Eng:Chart Type_" +
             "Ru:Тип линии_");
 
+        public string ShowProfitHistograms => OsLocalization.ConvertToLocString(
+            "Eng:Show profit by trade, month and year_" +
+            "Ru:Показывать прибыль по сделкам, месяцам и годам_");
+
         public string Label9 => OsLocalization.ConvertToLocString(
             "Eng:Group_" +
             "Ru:Группа_");
