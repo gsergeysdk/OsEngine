@@ -40,6 +40,18 @@ Stop loss by reverse line - стоп-маркет по уровню выхода
 Trailing stop by reverse line - каждую свечу стоп подтягивается к уровню выхода, только в сторону позиции
 Trailing stop in loss zone - подтягивать стоп, даже пока уровень выхода хуже цены входа. Без него трейлинг начинается с безубытка
 
+Частичная фиксация (группа "Take profit", свой набор для каждой стороны), режим "Long take profit mode"
+("Short take profit mode"): Off / Once / Ladder. Когда свеча фьючерса закрылась с прибылью от цены входа не меньше уровня,
+по рынку (айсбергом "Iceberg orders count") закрывается "Long take profit part %" ("Short take profit part %") от оставшегося объёма:
+- Once - один раз за позицию, уровень "Long take profit %" ("Short take profit %");
+- Ladder - лестница: первая ступень на "... take profit %", каждая следующая выше на "... take profit step %"
+  (10% и шаг 5% - ступени 10%, 15%, 20%, ...). За свечу закрывается не больше одной ступени; если цена
+  перескочила несколько уровней, следующие ступени закрываются на следующих свечах, пока прибыль выше их.
+Выход по каналу и по экспирации важнее фиксации. Остаток живёт по обычным правилам: тот же выход и стоп
+(после фиксации стоп восстанавливается на прежнем уровне). "... take profit %" = 0 - фиксация выключена.
+Если доля от остатка округляется до 0 контрактов, фиксация не выполняется.
+Число ступеней хранится в комментарии позиции ("TpSteps=N").
+
 Фильтр на вход. Рэнкинг раздвижек
 Считаем по каждому инструменту раздвижку в %. И делим ренкинг на 2 части. Самые дальние и самые ближние.
 Самые дальние - можно только шорт. Их и так спекулянты перекупили
@@ -102,6 +114,17 @@ namespace OsEngine.Robots.SDKRobots
         private StrategyParameterBool _stopByReverseLine;
         private StrategyParameterBool _trailingStop;
         private StrategyParameterBool _trailingStopInLoss;
+
+        // Частичная фиксация по сторонам: режим, прибыль в % от цены входа, шаг лестницы
+        // и доля закрываемого объёма от оставшегося
+        private StrategyParameterString _longTakeProfitMode;
+        private StrategyParameterDecimal _longTakeProfitPercent;
+        private StrategyParameterDecimal _longTakeProfitStep;
+        private StrategyParameterDecimal _longTakeProfitPart;
+        private StrategyParameterString _shortTakeProfitMode;
+        private StrategyParameterDecimal _shortTakeProfitPercent;
+        private StrategyParameterDecimal _shortTakeProfitStep;
+        private StrategyParameterDecimal _shortTakeProfitPart;
 
         private StrategyParameterString _contangoFilterRegime;
         private StrategyParameterInt _contangoFilterCountSecurities;
@@ -239,6 +262,16 @@ namespace OsEngine.Robots.SDKRobots
             _trailingStop = CreateParameter("Trailing stop by reverse line", false, "Base");
             _trailingStopInLoss = CreateParameter("Trailing stop in loss zone", false, "Base");
 
+            // Частичная фиксация. "... take profit %" = 0 или режим Off - выключена
+            _longTakeProfitMode = CreateParameter("Long take profit mode", "Off", new[] { "Off", "Once", "Ladder" }, "Take profit");
+            _longTakeProfitPercent = CreateParameter("Long take profit %", 10m, 0m, 50m, 1m, "Take profit");
+            _longTakeProfitStep = CreateParameter("Long take profit step %", 5m, 1m, 50m, 1m, "Take profit");
+            _longTakeProfitPart = CreateParameter("Long take profit part %", 50m, 10m, 100m, 10m, "Take profit");
+            _shortTakeProfitMode = CreateParameter("Short take profit mode", "Off", new[] { "Off", "Once", "Ladder" }, "Take profit");
+            _shortTakeProfitPercent = CreateParameter("Short take profit %", 10m, 0m, 50m, 1m, "Take profit");
+            _shortTakeProfitStep = CreateParameter("Short take profit step %", 5m, 1m, 50m, 1m, "Take profit");
+            _shortTakeProfitPart = CreateParameter("Short take profit part %", 50m, 10m, 100m, 10m, "Take profit");
+
             // GetVolume settings
             _volumeType = CreateParameter("Volume type", "Deposit percent", new[] { "Contracts", "Contract currency", "Deposit percent" }, "Base");
             _volume = CreateParameter("Volume", 15, 1.0m, 50, 4, "Base");
@@ -360,6 +393,7 @@ namespace OsEngine.Robots.SDKRobots
             for (int i = 0; i < futuresScreeners.Length; i++)
             {
                 futuresScreeners[i].PositionOpeningSuccesEvent += Futures_PositionOpeningSuccesEvent;
+                futuresScreeners[i].PositionNetVolumeChangeEvent += Futures_PositionNetVolumeChangeEvent;
             }
 
             ParametrsChangeByUser += FuturesStartContangoScreener_ParametrsChangeByUser;
@@ -479,9 +513,16 @@ namespace OsEngine.Robots.SDKRobots
             UpdateSettingsInIndicators(_base10, _futs10);
         }
 
+        // Номера и типы индикаторов в скринере. Индикаторы ищутся по имени (номер + тип), а не по индексу:
+        // скринер при синхронизации вкладок может пересоздать индикатор, и тот встанет в конец списка вкладки
+        private const int KeltnerNum = 1;
+        private const string KeltnerType = "KeltnerChannel";
+        private const int MaFilterNum = 2;
+        private const string MaFilterType = "DEMA_ssma";
+
         private void CreateIndicators(BotTabSimple baseSource, BotTabScreener futuresSource)
         {
-            futuresSource.CreateCandleIndicator(1, "KeltnerChannel", new List<string>() {
+            futuresSource.CreateCandleIndicator(KeltnerNum, KeltnerType, new List<string>() {
                 _keltnerEmaLength.ValueInt.ToString(),
                 _keltnerAtrLength.ValueInt.ToString(),
                 _keltnerAtrLength.ValueInt.ToString(),
@@ -489,28 +530,61 @@ namespace OsEngine.Robots.SDKRobots
                 "Typical"
             }, "Prime");
 
-            futuresSource.CreateCandleIndicator(2, "DEMA_ssma", new List<string>() { _maFilterLength.ValueInt.ToString() }, "Prime");
+            futuresSource.CreateCandleIndicator(MaFilterNum, MaFilterType, new List<string>() { _maFilterLength.ValueInt.ToString() }, "Prime");
         }
 
         private void UpdateSettingsInIndicators(BotTabSimple baseSource, BotTabScreener futuresSource)
         {
-            futuresSource._indicators[0].Parameters
-             = new List<string>()
+            SetScreenerIndicatorParameters(futuresSource, KeltnerNum, new List<string>()
              {
                 _keltnerEmaLength.ValueInt.ToString(),
                 _keltnerAtrLength.ValueInt.ToString(),
                 _keltnerAtrLength.ValueInt.ToString(),
                 _keltnerDeviation.ValueDecimal.ToString(),
                 "Typical"
-             };
+             });
 
-            futuresSource._indicators[1].Parameters
-                = new List<string>()
+            SetScreenerIndicatorParameters(futuresSource, MaFilterNum, new List<string>()
                 {
                     _maFilterLength.ValueInt.ToString()
-                };
+                });
 
             futuresSource.UpdateIndicatorsParameters();
+        }
+
+        private void SetScreenerIndicatorParameters(BotTabScreener screener, int num, List<string> parameters)
+        {
+            IndicatorOnTabs indicator = screener._indicators.Find(ind => ind.Num == num);
+
+            if (indicator != null)
+            {
+                indicator.Parameters = parameters;
+            }
+        }
+
+        // Индикатор вкладки скринера по номеру и типу (имя индикатора - номер + тип + имя скринера)
+        private Aindicator FindIndicator(BotTabSimple tab, int num, string type)
+        {
+            if (tab.Indicators == null)
+            {
+                return null;
+            }
+
+            string prefix = num + type;
+
+            for (int i = 0; i < tab.Indicators.Count; i++)
+            {
+                Aindicator ind = tab.Indicators[i] as Aindicator;
+
+                if (ind != null
+                    && ind.Name != null
+                    && ind.Name.StartsWith(prefix))
+                {
+                    return ind;
+                }
+            }
+
+            return null;
         }
 
         #region Logic Entry
@@ -776,8 +850,15 @@ namespace OsEngine.Robots.SDKRobots
         {
             // 1 берём по обоим вкладкам боллинджеры
 
-            Aindicator keltner = (Aindicator)futuresSource.Indicators[0];
-            Aindicator ma = (Aindicator)futuresSource.Indicators[1];
+            Aindicator keltner = FindIndicator(futuresSource, KeltnerNum, KeltnerType);
+            Aindicator ma = FindIndicator(futuresSource, MaFilterNum, MaFilterType);
+
+            if (keltner == null
+                || ma == null
+                || ma.DataSeries[0].Values.Count < 11)
+            {
+                return;
+            }
 
             if (keltner.DataSeries[0].Last == 0)
             {
@@ -846,6 +927,9 @@ namespace OsEngine.Robots.SDKRobots
             List<Candle> futuresCandles,
             Position pos)
         {
+            // после частичной фиксации позиция осталась в Closing без стопа - возвращаем Open и стоп
+            RestoreAfterPartialClose(futuresSource, pos);
+
             if (StartProgram != StartProgram.IsOsTrader)
             {
                 if (pos.State != PositionStateType.Open)
@@ -854,7 +938,12 @@ namespace OsEngine.Robots.SDKRobots
                 }
             }
 
-            Aindicator keltner = (Aindicator)futuresSource.Indicators[0];
+            Aindicator keltner = FindIndicator(futuresSource, KeltnerNum, KeltnerType);
+
+            if (keltner == null)
+            {
+                return;
+            }
 
             if (keltner.DataSeries[0].Last == 0)
             {
@@ -893,7 +982,176 @@ namespace OsEngine.Robots.SDKRobots
                 return;
             }
 
+            if (TryTakePartialProfit(futuresSource, pos, futuresLastPrice))
+            {
+                return;
+            }
+
             TrySetStopByReverseLine(futuresSource, pos, closeLevel);
+        }
+
+        // Частичная фиксация, когда свеча закрылась с прибылью от цены входа не меньше уровня стороны.
+        // Once - один раз за позицию, уровень "... take profit %".
+        // Ladder - уровень ступени n (с 0) = "... take profit %" + n * "... take profit step %"; n - число уже
+        // отправленных ступеней. За свечу закрывается не больше одной ступени.
+        // true - ордер отправлен, стоп на этой свече не трогаем
+        private bool TryTakePartialProfit(BotTabSimple futuresSource, Position pos, decimal lastClose)
+        {
+            bool isLong = pos.Direction == Side.Buy;
+
+            string mode = isLong ? _longTakeProfitMode.ValueString : _shortTakeProfitMode.ValueString;
+            decimal takeProfit = isLong ? _longTakeProfitPercent.ValueDecimal : _shortTakeProfitPercent.ValueDecimal;
+
+            if (mode == "Off"
+                || takeProfit <= 0
+                || pos.EntryPrice <= 0
+                || lastClose <= 0
+                || pos.OpenActive
+                || pos.CloseActive)
+            {
+                return false;
+            }
+
+            decimal openVolume = pos.OpenVolume;
+
+            if (openVolume <= 0)
+            {
+                return false;
+            }
+
+            int steps = GetPartialClosesCount(pos);
+
+            decimal level = takeProfit;
+
+            if (mode == "Ladder")
+            {
+                decimal step = isLong ? _longTakeProfitStep.ValueDecimal : _shortTakeProfitStep.ValueDecimal;
+
+                if (step <= 0)
+                {
+                    return false;
+                }
+
+                level = takeProfit + steps * step;
+            }
+            else if (steps > 0)
+            {
+                // Once: фиксация уже была
+                return false;
+            }
+
+            decimal profitPercent = isLong
+                ? (lastClose / pos.EntryPrice - 1m) * 100m
+                : (1m - lastClose / pos.EntryPrice) * 100m;
+
+            if (profitPercent < level)
+            {
+                return false;
+            }
+
+            decimal part = isLong ? _longTakeProfitPart.ValueDecimal : _shortTakeProfitPart.ValueDecimal;
+
+            decimal closeVolume = part >= 100m ? openVolume : RoundVolume(futuresSource, openVolume * part / 100m);
+
+            if (closeVolume <= 0)
+            {
+                return false;
+            }
+
+            if (closeVolume > openVolume)
+            {
+                closeVolume = openVolume;
+            }
+
+            SetPartialClosesCount(pos, steps + 1);
+
+            futuresSource.CloseAtIcebergMarket(pos, closeVolume, _icebergCount.ValueInt, 1000, "PartialTakeProfit");
+
+            return true;
+        }
+
+        // Число ступеней частичной фиксации, хранится в комментарии позиции ("TpSteps=N"):
+        // в реале ступень может исполниться несколькими ордерами айсберга, поэтому по ордерам не считается
+        private const string TpStepsPrefix = "TpSteps=";
+
+        private int GetPartialClosesCount(Position pos)
+        {
+            string comment = pos.Comment;
+
+            if (string.IsNullOrEmpty(comment) == false
+                && comment.StartsWith(TpStepsPrefix)
+                && int.TryParse(comment.Substring(TpStepsPrefix.Length), out int steps))
+            {
+                return steps;
+            }
+
+            return 0;
+        }
+
+        private void SetPartialClosesCount(Position pos, int count)
+        {
+            pos.Comment = TpStepsPrefix + count;
+        }
+
+        // Округление объёма вниз: в реале до точности бумаги, в тестере и оптимизаторе - 7 знаков (как в GetVolume)
+        private decimal RoundVolume(BotTabSimple tab, decimal volume)
+        {
+            if (StartProgram == StartProgram.IsOsTrader)
+            {
+                if (tab.Security.DecimalsVolume <= 0)
+                {
+                    return Math.Floor(volume);
+                }
+
+                return Math.Round(volume, tab.Security.DecimalsVolume, MidpointRounding.ToNegativeInfinity);
+            }
+
+            return Math.Round(volume, 7, MidpointRounding.ToNegativeInfinity);
+        }
+
+        private void Futures_PositionNetVolumeChangeEvent(Position pos, BotTabSimple futuresSource)
+        {
+            try
+            {
+                RestoreAfterPartialClose(futuresSource, pos);
+            }
+            catch (Exception ex)
+            {
+                SendNewLogMessage(ex.ToString(), LogMessageType.Error);
+            }
+        }
+
+        // После частичного закрытия OsEngine оставляет позицию в состоянии Closing и снимает стоп.
+        // Возвращаем Open (если активных ордеров нет) и выставляем стоп заново на прежнем уровне.
+        // Только для позиций, где была частичная фиксация: остальные позиции сопровождаются как раньше
+        private void RestoreAfterPartialClose(BotTabSimple futuresSource, Position pos)
+        {
+            if (pos == null
+                || pos.OpenVolume <= 0
+                || pos.OpenActive
+                || pos.CloseActive
+                || GetPartialClosesCount(pos) == 0)
+            {
+                return;
+            }
+
+            if (pos.State == PositionStateType.Closing)
+            {
+                pos.State = PositionStateType.Open;
+            }
+
+            if (pos.State != PositionStateType.Open
+                || pos.StopOrderIsActive
+                || pos.StopOrderRedLine <= 0
+                || (_stopByReverseLine.ValueBool == false
+                    && _trailingStop.ValueBool == false))
+            {
+                return;
+            }
+
+            string signal = string.IsNullOrEmpty(pos.SignalTypeStop) ? "StopByReverseLine" : pos.SignalTypeStop;
+
+            futuresSource.CloseAtStopMarket(pos, pos.StopOrderRedLine, signal);
         }
 
         // Уровень выхода: от центра канала к обратной линии с коэффициентом K. K = 1 - сама обратная линия
@@ -916,15 +1174,10 @@ namespace OsEngine.Robots.SDKRobots
                     return;
                 }
 
-                if (futuresSource.Indicators == null
-                    || futuresSource.Indicators.Count == 0)
-                {
-                    return;
-                }
+                Aindicator keltner = FindIndicator(futuresSource, KeltnerNum, KeltnerType);
 
-                Aindicator keltner = (Aindicator)futuresSource.Indicators[0];
-
-                if (keltner.DataSeries[0].Last == 0)
+                if (keltner == null
+                    || keltner.DataSeries[0].Last == 0)
                 {
                     return;
                 }
