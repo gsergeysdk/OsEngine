@@ -353,7 +353,7 @@ namespace OsEngine.Robots.SDKRobots
 
             if (startProgram == StartProgram.IsOsTrader)
             {
-                _deployConnector = CreateParameter("Deploy connector", "TInvest", new[] { "TInvest", "Transaq" }, "Auto deploy");
+                _deployConnector = CreateParameter("Deploy connector", "TInvest", new[] { "TInvest", "Transaq", "FinamGrpc" }, "Auto deploy");
                 _portfolioNum = CreateParameter("Portfolio number", "", "Auto deploy");
                 StrategyParameterButton buttonAutoDeploy = CreateParameterButton("Deploy standard securities", "Auto deploy");
                 buttonAutoDeploy.UserClickOnButtonEvent += ButtonAutoDeploy_UserClickOnButtonEvent;
@@ -1795,7 +1795,7 @@ namespace OsEngine.Robots.SDKRobots
 
         #endregion
 
-        #region Auto-set securities to T-Investment / Transaq
+        #region Auto-set securities to T-Investment / Transaq / FinamGrpc
 
         private void ButtonAutoDeploy_UserClickOnButtonEvent()
         {
@@ -1804,7 +1804,7 @@ namespace OsEngine.Robots.SDKRobots
 
         public void SetTSecurities()
         {
-            // коннектор для развёртывания: Т-Инвестиции или Transaq
+            // коннектор для развёртывания: Т-Инвестиции, Transaq или FinamGrpc
 
             ServerType serverType = ServerType.TInvest;
             string connectorNameEng = "T-Invest";
@@ -1821,6 +1821,15 @@ namespace OsEngine.Robots.SDKRobots
                 connectorNameRu = "Transaq";
                 isStock = s => s.NameClass == "TQBR";
                 isFutures = s => s.NameClass == "FUT";
+            }
+            else if (_deployConnector.ValueString == "FinamGrpc")
+            {
+                // у FinamGrpc тоже по классу: тип Futures есть и у календарных спредов, а акции бывают с других площадок
+                serverType = ServerType.FinamGrpc;
+                connectorNameEng = "FinamGrpc";
+                connectorNameRu = "FinamGrpc";
+                isStock = s => s.NameClass == "Stock MOEX";
+                isFutures = s => s.NameClass == "Futures RTSX";
             }
 
             AcceptDialogUi ui = new AcceptDialogUi(OsLocalization.ConvertToLocString(
@@ -2028,6 +2037,20 @@ namespace OsEngine.Robots.SDKRobots
                 return;
             }
 
+            // У коннекторов разные классы бумаг. Вкладку контракта со старым классом скринер удалит и создаст заново
+            // вместе с журналом, поэтому с открытой позицией источник на другой коннектор не переводим
+
+            for (int i = 0; i < tabFutures.Tabs.Count; i++)
+            {
+                if (tabFutures.Tabs[i].Connector.SecurityClass != futuresSecurity[0].NameClass
+                    && tabFutures.Tabs[i].PositionsOpenAll.Count != 0)
+                {
+                    SendNewLogMessage("По " + tabFutures.Tabs[i].Connector.SecurityName + " есть открытая позиция на другом коннекторе. Источник "
+                        + tabSpot.TabName + " не изменён", Logging.LogMessageType.Error);
+                    return;
+                }
+            }
+
             tabSpot.Connector.ServerType = server.ServerType;
             tabSpot.Connector.ServerFullName = server.ServerNameAndPrefix;
             tabSpot.Connector.TimeFrame = TimeFrame.Min15;
@@ -2058,9 +2081,15 @@ namespace OsEngine.Robots.SDKRobots
 
             for (int i = 0; i < securitiesToScreener.Count; i++)
             {
-                if (tabFutures.SecuritiesNames.Find(s => s.SecurityName == securitiesToScreener[i].SecurityName) == null)
+                ActivatedSecurity oldSecurity = tabFutures.SecuritiesNames.Find(s => s.SecurityName == securitiesToScreener[i].SecurityName);
+
+                if (oldSecurity == null)
                 {
                     tabFutures.SecuritiesNames.Add(securitiesToScreener[i]);
+                }
+                else
+                { // контракт мог остаться от другого коннектора, где класс называется иначе
+                    oldSecurity.SecurityClass = securitiesToScreener[i].SecurityClass;
                 }
             }
 
