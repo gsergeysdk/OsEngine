@@ -71,6 +71,10 @@ ER = |Close - Close "ER Length" свечей назад| / сумма |изме�
   прихода свечей по инструментам.
 Если ER посчитать нельзя (мало свечей, данные старше 5 дней, есть меньше чем у половины инструментов),
 вход идёт обычным объёмом. Значение ER на входе пишется в сигнал открытия позиции ("ER=0.087").
+
+"No entries in crisis periods" (только тестер и оптимизатор, по умолчанию выключен) - новые позиции не открываются
+в феврале-марте 2020 и феврале-марте 2022, чтобы редкие обвалы не искажали сравнение настроек.
+Позиции, открытые раньше, сопровождаются как обычно.
 */
 
 namespace OsEngine.Robots.SDKRobots
@@ -111,6 +115,7 @@ namespace OsEngine.Robots.SDKRobots
         // Basic settings
         private StrategyParameterString _regime;
         private StrategyParameterInt _icebergCount;
+        private StrategyParameterBool _noEntriesInCrisis;
 
         // GetVolume settings
         private StrategyParameterString _volumeType;
@@ -272,6 +277,12 @@ namespace OsEngine.Robots.SDKRobots
             _icebergCount = CreateParameter("Iceberg orders count", 1, 1, 3, 1, "Base");
             _tradePeriodsShowDialogButton = CreateParameterButton("Non trade periods", "Base");
             _tradePeriodsShowDialogButton.UserClickOnButtonEvent += _tradePeriodsShowDialogButton_UserClickOnButtonEvent;
+
+            if (startProgram == StartProgram.IsTester
+                || startProgram == StartProgram.IsOsOptimizer)
+            {
+                _noEntriesInCrisis = CreateParameter("No entries in crisis periods", false, "Base");
+            }
 
             _keltnerEmaLength = CreateParameter("Keltner ema Length", 150, 20, 300, 10, "Base");
             _keltnerAtrLength = CreateParameter("Keltner atr Length", 24, 20, 300, 10, "Base");
@@ -878,12 +889,31 @@ namespace OsEngine.Robots.SDKRobots
             return selectedFutures;
         }
 
+        // Кризисный период, в который тестер и оптимизатор не открывают позиции: февраль-март 2020 и 2022.
+        // В реальной торговле параметр не создаётся
+        private bool IsBlockedCrisisPeriod(DateTime time)
+        {
+            if (_noEntriesInCrisis == null
+                || _noEntriesInCrisis.ValueBool == false)
+            {
+                return false;
+            }
+
+            return (time.Year == 2020 || time.Year == 2022)
+                && (time.Month == 2 || time.Month == 3);
+        }
+
         private void TryOpenPositionLogic(
             BotTabSimple baseSource,
             BotTabSimple futuresSource,
             List<Candle> baseCandles,
             List<Candle> futuresCandles)
         {
+            if (IsBlockedCrisisPeriod(futuresCandles[^1].TimeStart))
+            {
+                return;
+            }
+
             // 1 берём по обоим вкладкам боллинджеры
 
             Aindicator keltner = FindIndicator(futuresSource, KeltnerNum, KeltnerType);
