@@ -57,6 +57,21 @@ Trailing stop in loss zone - подтягивать стоп, даже пока 
 Самые дальние - можно только шорт. Их и так спекулянты перекупили
 Самые ближние - можно только лонг. Их и так спекулянты перепродали
 
+Фильтр на вход. Флет по коэффициенту эффективности Кауфмана (группа "Flat filter", по умолчанию выключен)
+ER = |Close - Close "ER Length" свечей назад| / сумма |изменений Close| за те же свечи. 1 - прямой тренд, 0 - шум.
+Считается по свечам фьючерса, у каждого контракта своя история. ER ниже "ER Threshold" - флет:
+- ReduceVolume - объём нового входа умножается на "Flat volume multiplier";
+- BlockEntry - новые входы запрещены.
+Открытые позиции сопровождаются как обычно, объём и выходы у них не меняются.
+"ER Source": Security - ER торгуемого фьючерса, MarketAverage - среднее ER ближайших фьючерсов по всем
+инструментам с включённым "Trade security".
+"ER Update regime":
+- OncePerDay - по последней будней свече 10:00-18:30 до начала текущего дня: весь день значение одно и то же;
+- EveryCandle - по свечам до сигнальной. Сигнальная не входит, чтобы результат не зависел от порядка
+  прихода свечей по инструментам.
+Если ER посчитать нельзя (мало свечей, данные старше 5 дней, есть меньше чем у половины инструментов),
+вход идёт обычным объёмом. Значение ER на входе пишется в сигнал открытия позиции ("ER=0.087").
+
 */
 
 namespace OsEngine.Robots.SDKRobots
@@ -125,6 +140,14 @@ namespace OsEngine.Robots.SDKRobots
         private StrategyParameterDecimal _shortTakeProfitPercent;
         private StrategyParameterDecimal _shortTakeProfitStep;
         private StrategyParameterDecimal _shortTakeProfitPart;
+
+        // Фильтр флета по коэффициенту эффективности (ER)
+        private StrategyParameterString _flatFilterRegime;
+        private StrategyParameterInt _erLength;
+        private StrategyParameterDecimal _erThreshold;
+        private StrategyParameterDecimal _flatVolumeMultiplier;
+        private StrategyParameterString _erSource;
+        private StrategyParameterString _erUpdateRegime;
 
         private StrategyParameterString _contangoFilterRegime;
         private StrategyParameterInt _contangoFilterCountSecurities;
@@ -270,6 +293,14 @@ namespace OsEngine.Robots.SDKRobots
             _shortTakeProfitPercent = CreateParameter("Short take profit %", 10m, 0m, 50m, 1m, "Take profit");
             _shortTakeProfitStep = CreateParameter("Short take profit step %", 5m, 1m, 50m, 1m, "Take profit");
             _shortTakeProfitPart = CreateParameter("Short take profit part %", 50m, 10m, 100m, 10m, "Take profit");
+
+            // Фильтр флета по коэффициенту эффективности (ER)
+            _flatFilterRegime = CreateParameter("Flat filter regime", "Off", new[] { "Off", "ReduceVolume", "BlockEntry" }, "Flat filter");
+            _erLength = CreateParameter("ER Length", 120, 20, 500, 20, "Flat filter");
+            _erThreshold = CreateParameter("ER Threshold", 0.1m, 0.05m, 0.2m, 0.01m, "Flat filter");
+            _flatVolumeMultiplier = CreateParameter("Flat volume multiplier", 0.5m, 0.1m, 1m, 0.1m, "Flat filter");
+            _erSource = CreateParameter("ER Source", "MarketAverage", new[] { "Security", "MarketAverage" }, "Flat filter");
+            _erUpdateRegime = CreateParameter("ER Update regime", "OncePerDay", new[] { "OncePerDay", "EveryCandle" }, "Flat filter");
 
             // GetVolume settings
             _volumeType = CreateParameter("Volume type", "Deposit percent", new[] { "Contracts", "Contract currency", "Deposit percent" }, "Base");
@@ -793,6 +824,11 @@ namespace OsEngine.Robots.SDKRobots
 
             // 2 теперь пробуем найти ближайший
 
+            return GetNearestFutures(futures, currentTime);
+        }
+
+        private BotTabSimple GetNearestFutures(BotTabScreener futures, DateTime currentTime)
+        {
             BotTabSimple selectedFutures = null;
             DateTime selectedExpiration = DateTime.MinValue;
 
@@ -834,7 +870,7 @@ namespace OsEngine.Robots.SDKRobots
         }
 
         private void TryOpenPositionLogic(
-            BotTabSimple baseSource, 
+            BotTabSimple baseSource,
             BotTabSimple futuresSource,
             List<Candle> baseCandles,
             List<Candle> futuresCandles)
@@ -888,7 +924,7 @@ namespace OsEngine.Robots.SDKRobots
                     }
                 }
 
-                futuresSource.BuyAtIcebergMarket(GetVolume(futuresSource), _icebergCount.ValueInt, 1000);
+                OpenPosition(futuresSource, Side.Buy, futuresCandles[^1].TimeStart);
                 
                 
             }
@@ -907,9 +943,37 @@ namespace OsEngine.Robots.SDKRobots
                     } 
                 }
 
-                futuresSource.SellAtIcebergMarket(GetVolume(futuresSource), _icebergCount.ValueInt, 1000);
+                OpenPosition(futuresSource, Side.Sell, futuresCandles[^1].TimeStart);
             }
 
+        }
+
+        // Вход с учётом фильтра флета. Без фильтра - обычный объём
+        private void OpenPosition(BotTabSimple futuresSource, Side side, DateTime currentTime)
+        {
+            decimal volumeMultiplier = GetFlatVolumeMultiplier(futuresSource, currentTime, out string signal);
+
+            if (volumeMultiplier <= 0)
+            {
+                return;
+            }
+
+            decimal volume = GetVolume(futuresSource, volumeMultiplier);
+
+            if (volumeMultiplier != 1
+                && volume <= 0)
+            {// уменьшенный объём округлился до нуля контрактов
+                return;
+            }
+
+            if (side == Side.Buy)
+            {
+                futuresSource.BuyAtIcebergMarket(volume, _icebergCount.ValueInt, 1000, signal);
+            }
+            else
+            {
+                futuresSource.SellAtIcebergMarket(volume, _icebergCount.ValueInt, 1000, signal);
+            }
         }
 
         private void TryClosePositionLogic(
@@ -1237,18 +1301,25 @@ namespace OsEngine.Robots.SDKRobots
         #region Helpers
 
         // Method for calculating the volume of entry into a position
-        private decimal GetVolume(BotTabSimple tab)
+        // volumeMultiplier - множитель фильтра флета, 1 - обычный объём
+        private decimal GetVolume(BotTabSimple tab, decimal volumeMultiplier)
         {
             decimal volume = 0;
+            decimal volumeSetting = _volume.ValueDecimal * volumeMultiplier;
 
             if (_volumeType.ValueString == "Contracts")
             {
-                volume = _volume.ValueDecimal;
+                volume = volumeSetting;
+
+                if (volumeMultiplier != 1)
+                {
+                    volume = RoundVolume(tab, volume);
+                }
             }
             else if (_volumeType.ValueString == "Contract currency")
             {
                 decimal contractPrice = tab.PriceBestAsk;
-                volume = _volume.ValueDecimal / contractPrice;
+                volume = volumeSetting / contractPrice;
 
                 if (StartProgram == StartProgram.IsOsTrader)
                 {
@@ -1259,7 +1330,7 @@ namespace OsEngine.Robots.SDKRobots
                     tab.Security.Lot != 0 &&
                         tab.Security.Lot > 1)
                     {
-                        volume = _volume.ValueDecimal / (contractPrice * tab.Security.Lot);
+                        volume = volumeSetting / (contractPrice * tab.Security.Lot);
                     }
 
                     volume = Math.Round(volume, tab.Security.DecimalsVolume);
@@ -1309,7 +1380,7 @@ namespace OsEngine.Robots.SDKRobots
                     return 0;
                 }
 
-                decimal moneyOnPosition = portfolioPrimeAsset * (_volume.ValueDecimal / 100);
+                decimal moneyOnPosition = portfolioPrimeAsset * (volumeSetting / 100);
 
                 decimal qty = moneyOnPosition / tab.PriceBestAsk / tab.Security.Lot;
 
@@ -1366,6 +1437,176 @@ namespace OsEngine.Robots.SDKRobots
             }
 
             return DateTime.MinValue;
+        }
+
+        #endregion
+
+        #region Flat filter
+
+        // Данные старше стольких дней для ER не используются
+        private const int ErMaxAgeDays = 5;
+
+        // Множитель объёма нового входа: 1 - обычный объём, 0 - вход запрещён.
+        // signal - значение ER для сигнала открытия позиции, null - фильтр выключен или ER посчитать нельзя
+        private decimal GetFlatVolumeMultiplier(BotTabSimple futuresSource, DateTime currentTime, out string signal)
+        {
+            signal = null;
+
+            if (_flatFilterRegime.ValueString == "Off")
+            {
+                return 1;
+            }
+
+            decimal er = _erSource.ValueString == "Security"
+                ? GetSecurityEfficiencyRatio(futuresSource, currentTime)
+                : GetMarketEfficiencyRatio(currentTime);
+
+            if (er < 0)
+            {// посчитать нельзя - торгуем обычным объёмом
+                return 1;
+            }
+
+            signal = "ER=" + Math.Round(er, 4).ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+            if (er >= _erThreshold.ValueDecimal)
+            {
+                return 1;
+            }
+
+            if (_flatFilterRegime.ValueString == "BlockEntry")
+            {
+                return 0;
+            }
+
+            return _flatVolumeMultiplier.ValueDecimal;
+        }
+
+        // Среднее ER ближайших фьючерсов по инструментам с включённой торговлей. -1 - посчитать нельзя
+        private decimal GetMarketEfficiencyRatio(DateTime currentTime)
+        {
+            BotTabScreener[] futures = { _futs1, _futs2, _futs3, _futs4, _futs5, _futs6, _futs7, _futs8, _futs9, _futs10 };
+
+            StrategyParameterBool[] tradeRegimes = { _tradeRegimeSecurity1, _tradeRegimeSecurity2, _tradeRegimeSecurity3,
+                _tradeRegimeSecurity4, _tradeRegimeSecurity5, _tradeRegimeSecurity6, _tradeRegimeSecurity7,
+                _tradeRegimeSecurity8, _tradeRegimeSecurity9, _tradeRegimeSecurity10 };
+
+            int securitiesCount = 0;
+            int valuesCount = 0;
+            decimal sum = 0;
+
+            for (int i = 0; i < futures.Length; i++)
+            {
+                if (tradeRegimes[i].ValueBool == false)
+                {
+                    continue;
+                }
+
+                securitiesCount++;
+
+                // контракт выбираем на начало дня, чтобы он не сменился внутри дня
+                BotTabSimple source = GetNearestFutures(futures[i], currentTime.Date);
+
+                if (source == null)
+                {
+                    continue;
+                }
+
+                decimal er = GetSecurityEfficiencyRatio(source, currentTime);
+
+                if (er < 0)
+                {
+                    continue;
+                }
+
+                sum += er;
+                valuesCount++;
+            }
+
+            if (valuesCount == 0
+                || valuesCount * 2 < securitiesCount)
+            {
+                return -1;
+            }
+
+            return sum / valuesCount;
+        }
+
+        private decimal GetSecurityEfficiencyRatio(BotTabSimple source, DateTime currentTime)
+        {
+            return GetEfficiencyRatio(source.CandlesFinishedOnly, currentTime,
+                _erLength.ValueInt, _erUpdateRegime.ValueString == "OncePerDay");
+        }
+
+        // ER = |Close - Close length свечей назад| / сумма |изменений Close| за те же length свечей.
+        // Встроенный индикатор EfficiencyRatio берёт в знаменатель на одно изменение больше, поэтому считаем сами.
+        // -1 - посчитать нельзя
+        private static decimal GetEfficiencyRatio(List<Candle> candles, DateTime currentTime, int length, bool oncePerDay)
+        {
+            int last = GetLastCandleIndexForEr(candles, currentTime, oncePerDay);
+
+            if (length < 1
+                || last < length)
+            {
+                return -1;
+            }
+
+            decimal path = 0;
+
+            for (int i = last - length + 1; i <= last; i++)
+            {
+                path += Math.Abs(candles[i].Close - candles[i - 1].Close);
+            }
+
+            if (path == 0)
+            {
+                return -1;
+            }
+
+            return Math.Abs(candles[last].Close - candles[last - length].Close) / path;
+        }
+
+        // Свеча, на которой заканчивается расчёт ER. -1 - свежих данных нет
+        // oncePerDay - последняя свеча основной сессии буднего дня до текущего дня, иначе - последняя перед текущей
+        private static int GetLastCandleIndexForEr(List<Candle> candles, DateTime currentTime, bool oncePerDay)
+        {
+            if (candles == null)
+            {
+                return -1;
+            }
+
+            TimeSpan sessionStart = new TimeSpan(10, 0, 0);
+            TimeSpan sessionEnd = new TimeSpan(18, 30, 0);
+
+            for (int i = candles.Count - 1; i >= 0; i--)
+            {
+                DateTime time = candles[i].TimeStart;
+
+                if ((currentTime.Date - time.Date).TotalDays > ErMaxAgeDays)
+                {
+                    return -1;
+                }
+
+                if (oncePerDay == false)
+                {
+                    if (time < currentTime)
+                    {
+                        return i;
+                    }
+
+                    continue;
+                }
+
+                if (time.Date < currentTime.Date
+                    && time.DayOfWeek != DayOfWeek.Saturday
+                    && time.DayOfWeek != DayOfWeek.Sunday
+                    && time.TimeOfDay >= sessionStart
+                    && time.TimeOfDay <= sessionEnd)
+                {
+                    return i;
+                }
+            }
+
+            return -1;
         }
 
         #endregion
