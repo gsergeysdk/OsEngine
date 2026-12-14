@@ -633,109 +633,110 @@ namespace OsEngine.Robots.SDKRobots
 
         private void _futs1_CandleFinishedEvent(List<Candle> candles, BotTabSimple arg2)
         {
-            TryEntryLogic(_base1, _futs1);
+            TryEntryLogic(_base1, _futs1, candles);
         }
 
         private void _base1_CandleFinishedEvent(List<Candle> candles)
         {
-            TryEntryLogic(_base1, _futs1);
+            TryEntryLogic(_base1, _futs1, candles);
         }
 
         private void _futs2_CandleFinishedEvent(List<Candle> arg1, BotTabSimple arg2)
         {
-            TryEntryLogic(_base2, _futs2);
+            TryEntryLogic(_base2, _futs2, arg1);
         }
 
         private void _base2_CandleFinishedEvent(List<Candle> obj)
         {
-            TryEntryLogic(_base2, _futs2);
+            TryEntryLogic(_base2, _futs2, obj);
         }
 
         private void _futs3_CandleFinishedEvent(List<Candle> arg1, BotTabSimple arg2)
         {
-            TryEntryLogic(_base3, _futs3);
+            TryEntryLogic(_base3, _futs3, arg1);
         }
 
         private void _base3_CandleFinishedEvent(List<Candle> obj)
         {
-            TryEntryLogic(_base3, _futs3);
+            TryEntryLogic(_base3, _futs3, obj);
         }
 
         private void _futs4_CandleFinishedEvent(List<Candle> arg1, BotTabSimple arg2)
         {
-            TryEntryLogic(_base4, _futs4);
+            TryEntryLogic(_base4, _futs4, arg1);
         }
 
         private void _base4_CandleFinishedEvent(List<Candle> obj)
         {
-            TryEntryLogic(_base4, _futs4);
+            TryEntryLogic(_base4, _futs4, obj);
         }
 
         private void _futs5_CandleFinishedEvent(List<Candle> arg1, BotTabSimple arg2)
         {
-            TryEntryLogic(_base5, _futs5);
+            TryEntryLogic(_base5, _futs5, arg1);
         }
 
         private void _base5_CandleFinishedEvent(List<Candle> obj)
         {
-            TryEntryLogic(_base5, _futs5);
+            TryEntryLogic(_base5, _futs5, obj);
         }
 
         private void _futs6_CandleFinishedEvent(List<Candle> arg1, BotTabSimple arg2)
         {
-            TryEntryLogic(_base6, _futs6);
+            TryEntryLogic(_base6, _futs6, arg1);
         }
 
         private void _base6_CandleFinishedEvent(List<Candle> obj)
         {
-            TryEntryLogic(_base6, _futs6);
+            TryEntryLogic(_base6, _futs6, obj);
         }
 
         private void _futs7_CandleFinishedEvent(List<Candle> arg1, BotTabSimple arg2)
         {
-            TryEntryLogic(_base7, _futs7);
+            TryEntryLogic(_base7, _futs7, arg1);
         }
 
         private void _base7_CandleFinishedEvent(List<Candle> obj)
         {
-            TryEntryLogic(_base7, _futs7);
+            TryEntryLogic(_base7, _futs7, obj);
         }
 
         private void _futs8_CandleFinishedEvent(List<Candle> arg1, BotTabSimple arg2)
         {
-            TryEntryLogic(_base8, _futs8);
+            TryEntryLogic(_base8, _futs8, arg1);
         }
 
         private void _base8_CandleFinishedEvent(List<Candle> obj)
         {
-            TryEntryLogic(_base8, _futs8);
+            TryEntryLogic(_base8, _futs8, obj);
         }
 
         private void _futs9_CandleFinishedEvent(List<Candle> arg1, BotTabSimple arg2)
         {
-            TryEntryLogic(_base9, _futs9);
+            TryEntryLogic(_base9, _futs9, arg1);
         }
 
         private void _base9_CandleFinishedEvent(List<Candle> obj)
         {
-            TryEntryLogic(_base9, _futs9);
+            TryEntryLogic(_base9, _futs9, obj);
         }
 
         private void _futs10_CandleFinishedEvent(List<Candle> arg1, BotTabSimple arg2)
         {
-            TryEntryLogic(_base10, _futs10);
+            TryEntryLogic(_base10, _futs10, arg1);
         }
 
         private void _base10_CandleFinishedEvent(List<Candle> obj)
         {
-            TryEntryLogic(_base10, _futs10);
+            TryEntryLogic(_base10, _futs10, obj);
         }
 
         #endregion
 
         #region Logic
 
-        private void TryEntryLogic(BotTabSimple baseSource, BotTabScreener futuresScreener)
+        // eventCandles - свечи источника, завершение свечи которого вызвало проверку
+        private void TryEntryLogic(BotTabSimple baseSource, BotTabScreener futuresScreener, List<Candle> eventCandles)
         {
             if (_regime.ValueString == "Off")
             {
@@ -787,6 +788,12 @@ namespace OsEngine.Robots.SDKRobots
                 return;
             }
 
+            if (this.StartProgram == StartProgram.IsOsTrader
+                && eventCandles[^1].TimeStart != baseCandles[^1].TimeStart)
+            { // свечу завершил другой контракт скринера, а у пары она ещё идёт. Ждём пару, по прошлой свече не торгуем
+                return;
+            }
+
             if (_contangoFilterRegime.ValueString != "Off")
             {
                 SetContangoValues(baseSource, futuresSource);
@@ -799,13 +806,13 @@ namespace OsEngine.Robots.SDKRobots
 
             if (this.StartProgram == StartProgram.IsOsTrader)
             {
-                DateTime lastPairTradeTime = GetLastEntryLogicTime(baseSource.Security.Name);
+                DateTime candleTime = baseCandles[^1].TimeStart;
 
-                if (lastPairTradeTime.AddMinutes(1) > DateTime.Now)
-                { // если по этой паре в реале уже был вход в логику, за последнюю минуту
+                if (GetLastEntryLogicTime(baseSource.Security.Name) == candleTime)
+                { // если по этой паре в реале уже был вход в логику на этой свече
                     return;
                 }
-                SetLastLogicEntryTime(baseSource.Security.Name, DateTime.Now);
+                SetLastLogicEntryTime(baseSource.Security.Name, candleTime);
             }
 
             List<Position> futuresPositions = futuresSource.PositionsOpenAll;
@@ -1441,6 +1448,7 @@ namespace OsEngine.Robots.SDKRobots
             return volume;
         }
 
+        // Время начала последней свечи, по которой пара уже заходила в логику
         private List<LastTradeTimeValue> _entryLogicByBaseSecurityInReal = new List<LastTradeTimeValue>();
 
         private void SetLastLogicEntryTime(string securityBase, DateTime time)
