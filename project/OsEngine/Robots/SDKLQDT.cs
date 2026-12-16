@@ -7,6 +7,7 @@ using OsEngine.OsTrader.Panels.Attributes;
 using OsEngine.OsTrader.Panels.Tab;
 using System;
 using System.Collections.Generic;
+using System.Text;
 
 namespace OsEngine.Robots
 {
@@ -37,6 +38,10 @@ namespace OsEngine.Robots
 
         [Parameter(false)]
         private StrategyParameterBool showErrorMessage;
+
+        // Diagnostics: dump the whole FinamGrpc portfolio to the log on every finished candle
+        [Parameter(true, "Log FinamGrpc portfolio")]
+        private StrategyParameterBool logFinamGrpcPortfolio;
 
         // Trade periods
         private NonTradePeriods _tradePeriodsSettings;
@@ -246,12 +251,14 @@ namespace OsEngine.Robots
         }
 
         // Funds that the broker has already blocked and that cannot be spent.
-        // Transaq keeps them out of the currency position, so they have to be
+        // Transaq and FinamGrpc keep them out of the currency position, so they have to be
         // subtracted by hand. Other connectors report the position net of them.
+        // FinamGrpc: ValueBlocked is the initial margin of the account, mostly futures margin.
         private decimal GetBlockedMoney(Portfolio portfolio)
         {
             if (_tab.Connector == null
-                || _tab.Connector.ServerType != ServerType.Transaq)
+                || (_tab.Connector.ServerType != ServerType.Transaq
+                    && _tab.Connector.ServerType != ServerType.FinamGrpc))
                 return 0;
 
             decimal blockedMoney = portfolio.ValueBlocked;
@@ -262,10 +269,70 @@ namespace OsEngine.Robots
             return blockedMoney;
         }
 
+        // Diagnostics for FinamGrpc: what the connector really puts into the portfolio.
+        // Needed to decide whether blocked funds have to be subtracted by hand as for Transaq.
+        private void LogFinamGrpcPortfolio()
+        {
+            if (logFinamGrpcPortfolio.ValueBool == false
+                || _tab.Connector == null
+                || _tab.Connector.ServerType != ServerType.FinamGrpc)
+                return;
+
+            Portfolio portfolio = _tab.Portfolio;
+
+            if (portfolio == null)
+            {
+                SendNewLogMessage("FinamGrpc portfolio: no portfolio", LogMessageType.System);
+                return;
+            }
+
+            StringBuilder text = new StringBuilder();
+            text.Append("FinamGrpc portfolio " + portfolio.Number
+                + ". Time " + _tab.TimeServerCurrent.ToString("dd.MM.yyyy HH:mm:ss") + "\n");
+            text.Append("ServerType " + portfolio.ServerType
+                + ", ServerUniqueName " + portfolio.ServerUniqueName + "\n");
+            text.Append("ValueBegin " + portfolio.ValueBegin + "\n");
+            text.Append("ValueCurrent (Equity) " + portfolio.ValueCurrent + "\n");
+            text.Append("ValueBlocked " + portfolio.ValueBlocked + "\n");
+            text.Append("ValueLiquidCash (AvailableCash) " + portfolio.ValueLiquidCash + "\n");
+            text.Append("UnrealizedPnl " + portfolio.UnrealizedPnl + "\n");
+
+            List<PositionOnBoard> positions = portfolio.GetPositionOnBoard();
+
+            if (positions == null)
+            {
+                text.Append("PositionOnBoard: null");
+            }
+            else
+            {
+                text.Append("PositionOnBoard count " + positions.Count);
+
+                for (int i = 0; i < positions.Count; i++)
+                {
+                    PositionOnBoard position = positions[i];
+
+                    if (position == null)
+                        continue;
+
+                    text.Append("\n  " + position.SecurityNameCode
+                        + " class " + position.SecurityNameClass
+                        + ", portfolio " + position.PortfolioName
+                        + ": ValueBegin " + position.ValueBegin
+                        + ", ValueCurrent " + position.ValueCurrent
+                        + ", ValueBlocked " + position.ValueBlocked
+                        + ", UnrealizedPnl " + position.UnrealizedPnl);
+                }
+            }
+
+            SendNewLogMessage(text.ToString(), LogMessageType.System);
+        }
+
         // Logic
         // Candle Finished Event
         private void _tab_CandleFinishedEvent(List<Candle> candles)
         {
+            LogFinamGrpcPortfolio();
+
             // If the robot is turned off, exit the event handler
             if (Regime.ValueString == "Off")
                 return;
@@ -306,7 +373,7 @@ namespace OsEngine.Robots
                     fullMoney = positionOnBoard[i].ValueCurrent;
             }
 
-            // Transaq reports the currency position without the blocked funds, so the robot
+            // Transaq and FinamGrpc report the currency position without the blocked funds, so the robot
             // sees more money than it can really spend and takes too much into the position
             decimal blockedMoney = GetBlockedMoney(myPortfolio);
 
