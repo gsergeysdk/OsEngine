@@ -608,6 +608,7 @@ namespace OsEngine.Market.Servers.FinamGrpc
             {
                 _portfolios.Clear();
                 _loggedMctAccounts.Clear();
+                _loggedSplitCashAccounts.Clear();
             }
 
             _accountIds = new List<string>();
@@ -1962,13 +1963,55 @@ namespace OsEngine.Market.Servers.FinamGrpc
                     }
                 }
 
+                // на едином счёте cash приходит несколькими записями одной валюты
+                // (деньги фондового рынка и вармаржа срочного) — складываем их,
+                // иначе SetNewPosition перезапишет остаток последней записью
+                List<string> cashCurrencies = new List<string>();
+                Dictionary<string, decimal> cashByCurrency = new Dictionary<string, decimal>(StringComparer.Ordinal);
+                bool cashSplit = false;
+
                 for (int i = 0; i < response.Cash.Count; i++)
                 {
                     Money money = response.Cash[i];
+                    string currency = money.CurrencyCode ?? "";
+                    decimal value = MoneyToDecimal(money);
+
+                    if (cashByCurrency.ContainsKey(currency))
+                    {
+                        cashByCurrency[currency] += value;
+                        cashSplit = true;
+                    }
+                    else
+                    {
+                        cashByCurrency.Add(currency, value);
+                        cashCurrencies.Add(currency);
+                    }
+                }
+
+                if (cashSplit && _loggedSplitCashAccounts.Add(response.AccountId))
+                {
+                    System.Text.StringBuilder cashText = new System.Text.StringBuilder();
+
+                    for (int i = 0; i < response.Cash.Count; i++)
+                    {
+                        if (i > 0)
+                        {
+                            cashText.Append(", ");
+                        }
+
+                        cashText.Append(response.Cash[i].CurrencyCode + " " + MoneyToDecimal(response.Cash[i]));
+                    }
+
+                    SendLogMessage("Finam account " + response.AccountId
+                        + ": cash has several entries of one currency, they are summed: " + cashText, LogMessageType.System);
+                }
+
+                for (int i = 0; i < cashCurrencies.Count; i++)
+                {
                     PositionOnBoard position = new PositionOnBoard();
                     position.PortfolioName = response.AccountId;
-                    position.SecurityNameCode = money.CurrencyCode;
-                    position.ValueCurrent = MoneyToDecimal(money);
+                    position.SecurityNameCode = cashCurrencies[i];
+                    position.ValueCurrent = cashByCurrency[cashCurrencies[i]];
                     position.ValueBegin = PreviousPositionBegin(previous, position.SecurityNameCode, position.ValueCurrent);
                     updated.SetNewPosition(position);
                 }
@@ -2089,6 +2132,8 @@ namespace OsEngine.Market.Servers.FinamGrpc
         private List<Portfolio> _portfolios = new List<Portfolio>();
 
         private readonly HashSet<string> _loggedMctAccounts = new HashSet<string>(StringComparer.Ordinal);
+
+        private readonly HashSet<string> _loggedSplitCashAccounts = new HashSet<string>(StringComparer.Ordinal);
 
         #endregion
 
