@@ -358,7 +358,7 @@ namespace OsEngine.Robots.SDKRobots
                 buttonAutoDeploy.UserClickOnButtonEvent += ButtonAutoDeploy_UserClickOnButtonEvent;
             }
 
-            if (startProgram == StartProgram.IsTester)
+            if (startProgram != StartProgram.IsOsTrader)
             {
                 _testerDeployTimeFrame = CreateParameter("Tester deploy time frame", "Min15",
                     new[] { "Min1", "Min2", "Min3", "Min5", "Min10", "Min15", "Min20", "Min30", "Min45", "Hour1" }, "Auto deploy");
