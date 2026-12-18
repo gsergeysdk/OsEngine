@@ -36,6 +36,11 @@ namespace OsEngine.Robots
         [Parameter(16, 1, 1024, 1, "Max min money multiplier")]
         private StrategyParameterDecimal minMoneyMaxMultiplier;
 
+        // FinamGrpc only: the broker includes the fund itself in the blocked funds at this rate,
+        // so every trade changes them too. 0 - do not take it into account.
+        [Parameter(10.0, 0, 100, 1, "Fund margin rate % (FinamGrpc)")]
+        private StrategyParameterDecimal fundMarginRate;
+
         [Parameter(false)]
         private StrategyParameterBool showErrorMessage;
 
@@ -269,6 +274,19 @@ namespace OsEngine.Robots
             return blockedMoney;
         }
 
+        // Money to trade so that free money comes to the reserve in one step.
+        // A fund trade of X also changes the blocked funds by X * rate, so the free money
+        // changes by X * (1 + rate). Without it the robot overshoots and trades back on the next candle.
+        private decimal GetTradeMoney(decimal freeMoney)
+        {
+            if (_tab.Connector == null
+                || _tab.Connector.ServerType != ServerType.FinamGrpc
+                || fundMarginRate.ValueDecimal <= 0m)
+                return freeMoney;
+
+            return freeMoney / (1m + fundMarginRate.ValueDecimal / 100m);
+        }
+
         // Diagnostics for FinamGrpc: what the connector really puts into the portfolio.
         // Needed to decide whether blocked funds have to be subtracted by hand as for Transaq.
         private void LogFinamGrpcPortfolio()
@@ -391,13 +409,15 @@ namespace OsEngine.Robots
                 fullMoney -= unrealizedPnl;
             lqdtMoney = lqdtCount * _tab.PriceBestBid;
 
-            decimal qty = (fullMoney > 0 ? (fullMoney / _tab.PriceBestAsk) : (-fullMoney / _tab.PriceBestBid)) / _tab.Security.Lot;
+            decimal tradeMoney = GetTradeMoney(fullMoney);
+
+            decimal qty = (tradeMoney > 0 ? (tradeMoney / _tab.PriceBestAsk) : (-tradeMoney / _tab.PriceBestBid)) / _tab.Security.Lot;
             qty = Math.Round(qty, _tab.Security.DecimalsVolume, MidpointRounding.ToNegativeInfinity);
             // Не торгуем если объем меньше минимального, или если увеличение резерва денег привело к отрицательному значению
             if (Math.Abs(fullMoney) < minMoneyTrade || (fullMoney < 0m && _minMoneyMultiplier > 1m))
                 return;
 
-            if (fullMoney < 0 && lqdtMoney < -fullMoney)
+            if (fullMoney < 0 && lqdtMoney < -tradeMoney)
             {
                 if (showErrorMessage.ValueBool)
                     SendNewLogMessage("Not enough quantity for sale !!!", Logging.LogMessageType.Error);
